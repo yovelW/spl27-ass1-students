@@ -2,6 +2,8 @@
 #include "Model.h"
 #include "GPU.h"
 
+#include <stdexcept>
+
 std::uint64_t Model::mixByte(std::uint64_t state, unsigned char byte) const
 {
     state ^= byte;
@@ -66,7 +68,37 @@ std::string Model::getId() const
     return modelId;
 }
 
-std::vector<std::string> Model::tokenizer(std::string text) const 
+Model::Model(const std::string &id, std::size_t embeddingSize) : modelId(std::move(id)), embeddingSize(embeddingSize)
 {
-    
+    if (this->modelId.empty())
+    {
+        throw std::invalid_argument("Model id cannot be empty");
+    }
+    if (this->embeddingSize == 0)
+    {
+        throw std::invalid_argument("Embedding size must be greater than zero");
+    }
+}
+
+std::vector<std::string> Model::tokenizer(std::string text) const {
+    std::vector<std::string> tokens;
+    std::string cleaned;
+
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        char c = text[i];
+        if (c == ' ') {
+            if (!cleaned.empty()) {
+                tokens.push_back(cleaned);
+                cleaned.clear();
+            }
+        } else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            cleaned.push_back(c);
+        }
+    }
+
+    if (!cleaned.empty()) {
+        tokens.push_back(cleaned);
+    }
+
+    return tokens;
 }

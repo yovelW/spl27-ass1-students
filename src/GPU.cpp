@@ -12,6 +12,70 @@ GPU::GPU(std::size_t blocksNum, std::size_t blockSize)
     memory = std::vector<MemoryBlock *>(blocksNum);
 }
 
+GPU::~GPU()
+{
+    clearSlots();
+}
+
+GPU::GPU(const GPU &other) : blocksNum(other.blocksNum), blockSize(other.blockSize), memory(other.blocksNum, nullptr), models(other.models), prefixes(other.prefixes), requests(other.requests), resNum(other.resNum)
+{
+    for (std::size_t i = 0; i < other.memory.size(); ++i)
+    {
+        if (other.memory[i] != nullptr)
+        {
+            memory[i] = other.memory[i]->clone();
+            for (std::size_t j = 0; j < other.memory[i]->getRefCount(); j++)
+            {
+                memory[i]->acquire();
+            }
+        }
+    }
+}
+
+GPU::GPU(GPU &&other) noexcept : blocksNum(other.blocksNum), blockSize(other.blockSize), memory(other.blocksNum, nullptr), models(other.models), prefixes(other.prefixes), requests(other.requests), resNum(other.resNum)
+{
+    other.blocksNum = 0;
+    other.blockSize = 0;
+    other.resNum = 0;
+}
+
+GPU &GPU::operator=(const GPU &other)
+{
+    if (this != &other)
+    {
+        GPU temp(other);
+        std::swap(blocksNum, temp.blocksNum);
+        std::swap(blockSize, temp.blockSize);
+        std::swap(memory, temp.memory);
+        std::swap(models, temp.models);
+        std::swap(prefixes, temp.prefixes);
+        std::swap(requests, temp.requests);
+        std::swap(resNum, temp.resNum);
+    }
+    return *this;
+}
+
+GPU &GPU::operator=(GPU &&other) noexcept
+{
+    if (this != &other)
+    {
+        clearSlots();
+
+        blocksNum = other.blocksNum;
+        blockSize = other.blockSize;
+        memory = std::move(other.memory);
+        models = std::move(other.models);
+        prefixes = std::move(other.prefixes);
+        requests = std::move(other.requests);
+        resNum = other.resNum;
+
+        other.blocksNum = 0;
+        other.blockSize = 0;
+        other.resNum = 0;
+    }
+    return *this;
+}
+
 std::size_t GPU::availableSlots() const
 {
     int activeBlocks = 0;
@@ -167,4 +231,18 @@ std::size_t GPU::getNextBlock()
 std::size_t GPU::getBlockSize() const
 {
     return blockSize;
+}
+
+std::size_t GPU::getBlockNum() const
+{
+    return blocksNum;
+}
+
+void GPU::clearSlots()
+{
+    for (std::size_t i = 0; i < memory.size(); ++i)
+    {
+        delete memory[i];
+        memory[i] = nullptr;
+    }
 }

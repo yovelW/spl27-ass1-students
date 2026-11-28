@@ -44,12 +44,23 @@ private:
 
     std::vector<GPU> gpus;
     std::vector<Model*> models;
-    std::vector<Request*> nonSubmittedRequests;
+    std::vector<Request*> pendingRequests;
     std::vector<Request*> waitingRequests;
     std::vector<Request*> activeRequests;
     SchedulingPolicy* policy;
+
+    std::vector<std::size_t> activeRequestGpus;
+    int cycle;
+
+    const Model& findModelById(const std::string& id) const;
+    void clear();
 public:
     Server(std::string configPath);
+    Server(const Server& other);
+    Server(Server&& other) noexcept;
+    Server& operator=(const Server& other);
+    Server& operator=(Server&& other) noexcept;
+    ~Server();
     bool step();
     void serve();
 };

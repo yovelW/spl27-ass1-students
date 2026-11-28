@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <iostream>
 #include "MemoryBlock.h"
 
 MemoryBlock::MemoryBlock(size_t size)
@@ -6,6 +7,46 @@ MemoryBlock::MemoryBlock(size_t size)
     this->size = size;
     this->data = new int[size];
     this->refCount = 0;
+}
+
+MemoryBlock::~MemoryBlock()
+{
+    delete[] data;
+    std::cout << "Memoryblock Destructor is called" << std::endl;
+}
+
+MemoryBlock::MemoryBlock(const MemoryBlock &other) : data(new int[other.size]), size(other.size)
+{
+    std::copy(other.data, other.data + other.size, data);
+}
+
+MemoryBlock &MemoryBlock::operator=(const MemoryBlock &other)
+{
+    if (this != &other)
+    {
+        delete[] data;
+        data = new int[other.size];
+        size = other.size;
+        std::copy(other.data, other.data + other.size, data);
+    }
+}
+
+MemoryBlock::MemoryBlock(MemoryBlock &&other) noexcept : data(other.data), size(other.size)
+{
+    other.data = nullptr;
+    other.size = 0;
+}
+
+MemoryBlock &MemoryBlock::operator=(MemoryBlock &&other) noexcept
+{
+    if (this != &other)
+    {
+        delete[] data;
+        data = other.data;
+        size = other.size;
+        other.data = nullptr;
+        other.size = 0;
+    }
 }
 
 int MemoryBlock::readFromBlock(std::size_t offset) const
@@ -35,6 +76,13 @@ bool MemoryBlock::isIdle() const
     return refCount == 0;
 }
 
+int MemoryBlock::getRefCount() const
+{
+    return refCount;
+}
+
+KVBlock::KVBlock(size_t size) : MemoryBlock(size) {}
+
 IdleAction KVBlock::onLastRelease() const
 {
     return IdleAction::KeepCached;
@@ -48,6 +96,8 @@ MemoryBlock *KVBlock::clone() const
     return mb;
 }
 
+EmbeddingWorkspace::EmbeddingWorkspace(size_t size) : MemoryBlock(size) {}
+
 IdleAction EmbeddingWorkspace::onLastRelease() const
 {
     return IdleAction::Destroy;
@@ -55,7 +105,7 @@ IdleAction EmbeddingWorkspace::onLastRelease() const
 
 MemoryBlock *EmbeddingWorkspace::clone() const
 {
-        MemoryBlock *mb = new EmbeddingWorkspace(size);
+    MemoryBlock *mb = new EmbeddingWorkspace(size);
     for (size_t i = 0; i < size; i++)
         mb->writeToBlock(i, readFromBlock(i));
     return mb;

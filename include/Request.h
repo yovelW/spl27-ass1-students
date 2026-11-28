@@ -16,6 +16,7 @@ protected:
     std::vector<std::string> tokens;
     std::vector<std::size_t> memoryBlocks;
     std::size_t reservedBlocks;
+    std::string prompt;
 
     Request(const Request &other, const Model &newModel);
 
@@ -33,6 +34,7 @@ public:
     virtual std::string getOutput() const = 0;
     virtual std::size_t getNeedToUnreserve() const = 0;
     int getId() const;
+    std::string getPrompt() const;
     const Model &getModel() const;
     int getAdmissionCycle() const;
 

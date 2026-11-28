@@ -4,7 +4,7 @@
 #include "Model.h"
 
 Request::Request(int id, const Model &model, int admissionCycle, std::string prompt)
-    : id(id), model(model), admissionCycle(admissionCycle), reservedBlocks(0)
+    : id(id), model(model), admissionCycle(admissionCycle), reservedBlocks(0), prompt(prompt)
 {
 }
 
@@ -19,6 +19,11 @@ Request::Request(const Request &other, const Model &newModel)
 int Request::getId() const
 {
     return id;
+}
+
+std::string Request::getPrompt() const
+{
+    return prompt;
 }
 
 const Model &Request::getModel() const
