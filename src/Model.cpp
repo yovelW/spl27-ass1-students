@@ -65,3 +65,8 @@ std::string Model::getId() const
 {
     return modelId;
 }
+
+std::vector<std::string> Model::tokenizer(std::string text) const 
+{
+    
+}

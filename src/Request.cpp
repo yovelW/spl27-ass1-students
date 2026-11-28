@@ -8,6 +8,14 @@ Request::Request(int id, const Model &model, int admissionCycle, std::string pro
 {
 }
 
+Request::Request(const Request &other, const Model &newModel)
+    : id(other.id),
+      model(newModel),
+      admissionCycle(other.admissionCycle),
+      tokens(other.tokens),
+      memoryBlocks(other.memoryBlocks),
+      reservedBlocks(other.reservedBlocks) {}
+
 int Request::getId() const
 {
     return id;
@@ -38,19 +46,13 @@ void Request::deallocateMemory(GPU &gpu)
     memoryBlocks.clear();
 }
 
-Request *Request::clone(const Model &model) const {}
-
-bool Request::finished() const {}
-
-std::size_t Request::getNeedToUnreserve() const
-{
-    return reservedBlocks;
-}
-
 GenerativeRequest::GenerativeRequest(int id, const Model &model, int admissionCycle, std::string prompt, std::string scriptedOutput, std::size_t maxOutputTokens)
     : Request(id, model, admissionCycle, prompt), scriptedOutput(scriptedOutput), maxOutputTokens(maxOutputTokens)
 {
 }
+
+GenerativeRequest::GenerativeRequest(const GenerativeRequest &other, const Model &newModel)
+    : Request(other, newModel), scriptedOutput(other.scriptedOutput), maxOutputTokens(other.maxOutputTokens), output(other.output), sequence(other.sequence), generatedCount(other.generatedCount) {}
 
 std::size_t GenerativeRequest::getNeededMemory(const GPU &gpu) const
 {
@@ -69,8 +71,31 @@ void GenerativeRequest::act(GPU &gpu)
     if (finished())
         return;
 
-    std::size_t embedSize = model.getEmbedSize();
-    std::size_t tpb = gpu.getBlockSize() / embedSize;
+    std::size_t embSize = model.getEmbedSize();
+    std::size_t tpb = gpu.getBlockSize() / embSize;
+
+    if (sequence.size() < tokens.size())
+        sequence.push_back(tokens[sequence.size()]);
+
+    else
+    {
+        sequence.push_back(output[generatedCount]);
+        generatedCount++;
+    }
+
+    std::size_t i = sequence.size() - 1;
+    std::size_t pos = i % tpb;
+    if (pos == 0)
+    {
+        std::size_t slot = gpu.allocateBlock(*this);
+        memoryBlocks.push_back(slot);
+        reservedBlocks--;
+    }
+
+    model.generateTokenEmbedding(sequence, gpu, memoryBlocks.back(), pos * embSize);
+
+    if (sequence.size() % tpb == 0)
+        gpu.assignPrefixToBlock(memoryBlocks.back(), sequence, model.getId());
 }
 
 void GenerativeRequest::allocateOneBlock(GPU &gpu, std::size_t slot) const
@@ -85,6 +110,45 @@ std::vector<std::string> GenerativeRequest::getCacheableTokens() const
 
 std::string GenerativeRequest::getOutput() const
 {
+    std::string out = "";
+    for (size_t i = 0; i < output.size(); i++)
+    {
+        out += output[i];
+    }
+    return out;
+}
+
+Request *GenerativeRequest::clone(const Model &model) const
+{
+    return new GenerativeRequest(*this, model);
+}
+
+bool GenerativeRequest::finished() const
+{
+    return sequence.size() >= tokens.size() + output.size();
+}
+
+void GenerativeRequest::reserveMemory(GPU &gpu)
+{
+    PrefixMatch match = gpu.findLongestCachedPrefix(model.getId(), model.getEmbedSize(), tokens);
+
+    for (std::size_t slot : match.blockIds)
+    {
+        gpu.acquire(slot);
+        memoryBlocks.push_back(slot);
+    }
+
+    sequence.assign(tokens.begin(), tokens.begin() + match.matchedTokens);
+
+    std::size_t blocksToReserve = gpu.getBlocksForMemory(getNeededMemory(gpu));
+    reservedBlocks = blocksToReserve;
+    if (blocksToReserve > 0)
+        gpu.reserve(blocksToReserve, *this);
+}
+
+std::size_t GenerativeRequest::getNeedToUnreserve() const
+{
+    return reservedBlocks;
 }
 
 EmbeddingRequest::EmbeddingRequest(int id, const Model &model, int admissionCycle, std::string prompt)
@@ -102,7 +166,33 @@ std::size_t EmbeddingRequest::getMaxNeededMemory() const
     return 2 * model.getEmbedSize();
 }
 
-void EmbeddingRequest::act(GPU &gpu) {}
+void EmbeddingRequest::act(GPU &gpu)
+{
+    if (finished())
+        return;
+
+    std::size_t embed = model.getEmbedSize();
+    std::size_t blockSize = gpu.getBlockSize();
+
+    std::size_t slot = memoryBlocks[embed / blockSize];
+    std::size_t offset = embed % blockSize;
+
+    std::vector<std::string> currentToken(1, tokens[currentTokenIndex]);
+    model.generateTokenEmbedding(currentToken, gpu, slot, offset);
+
+    for (std::size_t i = 0; i < embed; ++i)
+    {
+        std::size_t sumSlot = memoryBlocks[i / blockSize];
+        std::size_t sumOffset = i % blockSize;
+        std::size_t curSlot = memoryBlocks[(embed + i) / blockSize];
+        std::size_t curOffset = (embed + i) % blockSize;
+
+        output = gpu.readFromBlock(sumSlot, sumOffset) + gpu.readFromBlock(curSlot, curOffset);
+        gpu.writeToBlock(sumSlot, sumOffset, output);
+    }
+
+    currentTokenIndex++;
+}
 
 void EmbeddingRequest::allocateOneBlock(GPU &gpu, std::size_t slot) const
 {
@@ -116,4 +206,34 @@ std::vector<std::string> EmbeddingRequest::getCacheableTokens() const
 
 std::string EmbeddingRequest::getOutput() const
 {
+    return "" + output;
+}
+
+Request *EmbeddingRequest::clone(const Model &model) const
+{
+    return new EmbeddingRequest(*this, model);
+}
+
+bool EmbeddingRequest::finished() const
+{
+    return currentTokenIndex >= tokens.size();
+}
+
+void EmbeddingRequest::reserveMemory(GPU &gpu)
+{
+    std::size_t blocksNeeded = gpu.getBlocksForMemory(getMaxNeededMemory());
+    reservedBlocks = blocksNeeded;
+    gpu.reserve(blocksNeeded, *this);
+
+    for (std::size_t i = 0; i < blocksNeeded; ++i)
+    {
+        std::size_t slot = gpu.allocateBlock(*this);
+        memoryBlocks.push_back(slot);
+        reservedBlocks--;
+    }
+}
+
+std::size_t EmbeddingRequest::getNeedToUnreserve() const
+{
+    return reservedBlocks;
 }
