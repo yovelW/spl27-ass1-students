@@ -3,11 +3,9 @@
 #include "MemoryBlock.h"
 
 MemoryBlock::MemoryBlock(size_t size)
-{
-    this->size = size;
-    this->data = new int[size];
-    this->refCount = 0;
-}
+    : size(size),
+      refCount(0),
+      data(size > 0 ? new int[size]() : nullptr) {}
 
 MemoryBlock::~MemoryBlock()
 {
@@ -15,7 +13,7 @@ MemoryBlock::~MemoryBlock()
     std::cout << "Memoryblock Destructor is called" << std::endl;
 }
 
-MemoryBlock::MemoryBlock(const MemoryBlock &other) : data(new int[other.size]), size(other.size)
+MemoryBlock::MemoryBlock(const MemoryBlock &other) : size(other.size), refCount(other.refCount), data(new int[other.size])
 {
     std::copy(other.data, other.data + other.size, data);
 }
@@ -29,9 +27,10 @@ MemoryBlock &MemoryBlock::operator=(const MemoryBlock &other)
         size = other.size;
         std::copy(other.data, other.data + other.size, data);
     }
+    return *this;
 }
 
-MemoryBlock::MemoryBlock(MemoryBlock &&other) noexcept : data(other.data), size(other.size)
+MemoryBlock::MemoryBlock(MemoryBlock &&other) noexcept : size(other.size), refCount(other.refCount), data(other.data)
 {
     other.data = nullptr;
     other.size = 0;
@@ -47,6 +46,7 @@ MemoryBlock &MemoryBlock::operator=(MemoryBlock &&other) noexcept
         other.data = nullptr;
         other.size = 0;
     }
+    return *this;
 }
 
 int MemoryBlock::readFromBlock(std::size_t offset) const
@@ -69,6 +69,7 @@ IdleAction MemoryBlock::release()
     refCount--;
     if (refCount == 0)
         return onLastRelease();
+    return IdleAction::KeepCached;
 }
 
 bool MemoryBlock::isIdle() const

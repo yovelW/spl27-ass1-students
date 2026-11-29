@@ -5,6 +5,7 @@
 
 #include "Server.h"
 #include "Model.h"
+#include "SchedulingPolicy.h"
 
 using namespace std;
 using json = nlohmann::json;
@@ -73,8 +74,8 @@ Server::Server(std::string configPath)
       pendingRequests(),
       waitingRequests(),
       activeRequests(),
-      activeRequestGpus(),
       policy(nullptr),
+      activeRequestGpus(),
       cycle(0)
 {
     Config cfg = readConfig(configPath);
@@ -89,6 +90,23 @@ Server::Server(std::string configPath)
     for (std::size_t i = 0; i < cfg.models.size(); ++i)
     {
         models.push_back(new Model(cfg.models[i].id, cfg.models[i].embeddingSize));
+    }
+
+    if (cfg.policy == "arrivalOrder")
+    {
+        policy = new ArrivalOrderPolicy();
+    }
+    else if (cfg.policy == "shortestJob")
+    {
+        policy = new ShortestJobPolicy();
+    }
+    else if (cfg.policy == "longestPrefix")
+    {
+        policy = new LongestPrefixPolicy();
+    }
+    else
+    {
+        throw std::invalid_argument("Unknown scheduling policy: '" + cfg.policy + "'");
     }
 
     for (std::size_t i = 0; i < cfg.requests.size(); ++i)
@@ -120,6 +138,7 @@ const Model &Server::findModelById(const std::string &id) const
     throw std::invalid_argument("Unknown model id: " + id);
 }
 
+// Helper: free all dynamically allocated memory owned by Server
 void Server::clear()
 {
     for (std::size_t i = 0; i < pendingRequests.size(); ++i)
@@ -141,8 +160,128 @@ void Server::clear()
     activeRequests.clear();
     activeRequestGpus.clear();
 
+    for (std::size_t i = 0; i < models.size(); ++i)
+    {
+        delete models[i];
+    }
+    models.clear();
+
     delete policy;
     policy = nullptr;
+}
+
+// 1. Destructor
+Server::~Server()
+{
+    clear();
+}
+
+// 2. Copy Constructor (deep-copies models, GPUs, policy, and rebinds cloned requests to the new models)
+Server::Server(const Server &other)
+    : gpus(other.gpus),
+      models(),
+      pendingRequests(),
+      waitingRequests(),
+      activeRequests(),
+      policy(other.policy != nullptr ? other.policy->clone() : nullptr),
+      activeRequestGpus(other.activeRequestGpus),
+      cycle(other.cycle)
+{
+    // Deep-copy models first so findModelById locates the newly allocated Model* pointers
+    models.reserve(other.models.size());
+    for (std::size_t i = 0; i < other.models.size(); ++i)
+    {
+        models.push_back(new Model(*other.models[i]));
+    }
+
+    // Clone all requests and bind each to THIS server's copied Model instance
+    pendingRequests.reserve(other.pendingRequests.size());
+    for (std::size_t i = 0; i < other.pendingRequests.size(); ++i)
+    {
+        const Model &copiedModel = findModelById(other.pendingRequests[i]->getModel().getId());
+        pendingRequests.push_back(other.pendingRequests[i]->clone(copiedModel));
+    }
+
+    waitingRequests.reserve(other.waitingRequests.size());
+    for (std::size_t i = 0; i < other.waitingRequests.size(); ++i)
+    {
+        const Model &copiedModel = findModelById(other.waitingRequests[i]->getModel().getId());
+        waitingRequests.push_back(other.waitingRequests[i]->clone(copiedModel));
+    }
+
+    activeRequests.reserve(other.activeRequests.size());
+    for (std::size_t i = 0; i < other.activeRequests.size(); ++i)
+    {
+        const Model &copiedModel = findModelById(other.activeRequests[i]->getModel().getId());
+        activeRequests.push_back(other.activeRequests[i]->clone(copiedModel));
+    }
+}
+
+// 3. Move Constructor (steals resources and leaves `other` empty and safe to destroy)
+Server::Server(Server &&other) noexcept
+    : gpus(std::move(other.gpus)),
+      models(std::move(other.models)),
+      pendingRequests(std::move(other.pendingRequests)),
+      waitingRequests(std::move(other.waitingRequests)),
+      activeRequests(std::move(other.activeRequests)),
+      policy(other.policy),
+      activeRequestGpus(std::move(other.activeRequestGpus)),
+      cycle(other.cycle)
+{
+    other.gpus.clear();
+    other.models.clear();
+    other.pendingRequests.clear();
+    other.waitingRequests.clear();
+    other.activeRequests.clear();
+    other.policy = nullptr;
+    other.activeRequestGpus.clear();
+    other.cycle = 0;
+}
+
+// 4. Copy Assignment Operator (copy-and-swap idiom)
+Server &Server::operator=(const Server &other)
+{
+    if (this != &other)
+    {
+        Server temp(other);
+        std::swap(gpus, temp.gpus);
+        std::swap(models, temp.models);
+        std::swap(pendingRequests, temp.pendingRequests);
+        std::swap(waitingRequests, temp.waitingRequests);
+        std::swap(activeRequests, temp.activeRequests);
+        std::swap(policy, temp.policy);
+        std::swap(activeRequestGpus, temp.activeRequestGpus);
+        std::swap(cycle, temp.cycle);
+    }
+    return *this;
+}
+
+// 5. Move Assignment Operator
+Server &Server::operator=(Server &&other) noexcept
+{
+    if (this != &other)
+    {
+        clear();
+
+        gpus = std::move(other.gpus);
+        models = std::move(other.models);
+        pendingRequests = std::move(other.pendingRequests);
+        waitingRequests = std::move(other.waitingRequests);
+        activeRequests = std::move(other.activeRequests);
+        policy = other.policy;
+        activeRequestGpus = std::move(other.activeRequestGpus);
+        cycle = other.cycle;
+
+        other.gpus.clear();
+        other.models.clear();
+        other.pendingRequests.clear();
+        other.waitingRequests.clear();
+        other.activeRequests.clear();
+        other.policy = nullptr;
+        other.activeRequestGpus.clear();
+        other.cycle = 0;
+    }
+    return *this;
 }
 
 bool Server::step()
@@ -198,11 +337,12 @@ bool Server::step()
     //          If a candidate cannot currently fit on any GPU, skip it and
     //          continue examining remaining candidates in policy order.
     // =========================================================================
-    std::vector<Request *> orderedCandidates = policy->orderRequests(waitingRequests, gpus);
+    std::vector<const Request *> CostWait(waitingRequests.begin(), waitingRequests.end());
+    std::vector<int> orderedCandidates = policy->choose(CostWait, gpus);
 
     for (std::size_t c = 0; c < orderedCandidates.size(); ++c)
     {
-        Request *req = orderedCandidates[c];
+        Request *req = waitingRequests[orderedCandidates[c]];
 
         // Find the best GPU that currently has enough available (free + evictable) blocks:
         // Tie-breakers:
@@ -227,7 +367,7 @@ bool Server::step()
             size_t prefixKeys = prefix.matchedTokens;
 
             // Check if GPU `g` currently has enough free/evictable slots for this request
-            if (!gpus[g].canAccommodate(totalNeeded))
+            if (gpus[g].availableSlots() < totalNeeded)
             {
                 continue;
             }
@@ -322,4 +462,11 @@ bool Server::step()
 
     // Return true if any requests still remain to be processed
     return !(pendingRequests.empty() && waitingRequests.empty() && activeRequests.empty());
+}
+
+void Server::serve()
+{
+    while (step())
+    {
+    }
 }

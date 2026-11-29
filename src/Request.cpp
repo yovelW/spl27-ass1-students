@@ -4,9 +4,13 @@
 #include "Model.h"
 
 Request::Request(int id, const Model &model, int admissionCycle, std::string prompt)
-    : id(id), model(model), admissionCycle(admissionCycle), reservedBlocks(0), prompt(prompt)
-{
-}
+    : id(id),
+      model(model),
+      admissionCycle(admissionCycle),
+      tokens(model.tokenizer(prompt)),
+      prompt(prompt),
+      memoryBlocks(),
+      reservedBlocks(0) {}
 
 Request::Request(const Request &other, const Model &newModel)
     : id(other.id),
@@ -14,7 +18,8 @@ Request::Request(const Request &other, const Model &newModel)
       admissionCycle(other.admissionCycle),
       tokens(other.tokens),
       memoryBlocks(other.memoryBlocks),
-      reservedBlocks(other.reservedBlocks) {}
+      reservedBlocks(other.reservedBlocks),
+      prompt(other.prompt) {}
 
 int Request::getId() const
 {
@@ -52,12 +57,20 @@ void Request::deallocateMemory(GPU &gpu)
 }
 
 GenerativeRequest::GenerativeRequest(int id, const Model &model, int admissionCycle, std::string prompt, std::string scriptedOutput, std::size_t maxOutputTokens)
-    : Request(id, model, admissionCycle, prompt), scriptedOutput(scriptedOutput), maxOutputTokens(maxOutputTokens)
-{
-}
+    : Request(id, model, admissionCycle, prompt),
+      scriptedOutput(scriptedOutput),
+      maxOutputTokens(maxOutputTokens),
+      generatedCount(0),
+      sequence(model.tokenizer(scriptedOutput)),
+      output() {}
 
 GenerativeRequest::GenerativeRequest(const GenerativeRequest &other, const Model &newModel)
-    : Request(other, newModel), scriptedOutput(other.scriptedOutput), maxOutputTokens(other.maxOutputTokens), output(other.output), sequence(other.sequence), generatedCount(other.generatedCount) {}
+    : Request(other, newModel),
+      scriptedOutput(other.scriptedOutput),
+      maxOutputTokens(other.maxOutputTokens),
+      generatedCount(other.generatedCount),
+      sequence(other.sequence),
+      output(other.output) {}
 
 std::size_t GenerativeRequest::getNeededMemory(const GPU &gpu) const
 {
@@ -157,9 +170,14 @@ std::size_t GenerativeRequest::getNeedToUnreserve() const
 }
 
 EmbeddingRequest::EmbeddingRequest(int id, const Model &model, int admissionCycle, std::string prompt)
-    : Request(id, model, admissionCycle, prompt)
-{
-}
+    : Request(id, model, admissionCycle, prompt),
+      currentTokenIndex(0),
+      output() {}
+
+EmbeddingRequest::EmbeddingRequest(const EmbeddingRequest &other, const Model &newModel)
+    : Request(other, newModel),
+      currentTokenIndex(other.currentTokenIndex),
+      output(other.output) {}
 
 std::size_t EmbeddingRequest::getNeededMemory(const GPU &gpu) const
 {

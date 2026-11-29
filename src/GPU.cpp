@@ -6,11 +6,13 @@
 #include <stdexcept>
 
 GPU::GPU(std::size_t blocksNum, std::size_t blockSize)
-{
-    this->blocksNum = blocksNum;
-    this->blockSize = blockSize;
-    memory = std::vector<MemoryBlock *>(blocksNum);
-}
+    : blocksNum(blocksNum),
+      blockSize(blockSize),
+      memory(blocksNum, nullptr),
+      models(blocksNum, ""),
+      prefixes(blocksNum),
+      requests(),
+      resNum(0) {}
 
 GPU::~GPU()
 {
@@ -24,7 +26,7 @@ GPU::GPU(const GPU &other) : blocksNum(other.blocksNum), blockSize(other.blockSi
         if (other.memory[i] != nullptr)
         {
             memory[i] = other.memory[i]->clone();
-            for (std::size_t j = 0; j < other.memory[i]->getRefCount(); j++)
+            for (int j = 0; j < other.memory[i]->getRefCount(); j++)
             {
                 memory[i]->acquire();
             }
@@ -172,7 +174,7 @@ void GPU::writeToBlock(std::size_t blockId, std::size_t offset, int value)
 
 PrefixMatch GPU::findLongestCachedPrefix(const std::string &modelId, std::size_t embeddingSize, const std::vector<std::string> &promptTokens) const
 {
-    PrefixMatch result;
+    PrefixMatch result = {0, std::vector<std::size_t>()};
     result.matchedTokens = 0;
 
     if (embeddingSize == 0 || promptTokens.empty())
@@ -213,19 +215,18 @@ PrefixMatch GPU::findLongestCachedPrefix(const std::string &modelId, std::size_t
 
 std::size_t GPU::getNextBlock()
 {
-    size_t slot = -1;
-
     for (size_t i = 0; i < blocksNum; i++)
         if (memory[i] == nullptr)
-            return slot;
+            return i;
 
     for (size_t i = 0; i < blocksNum; i++)
         if (memory[i]->isIdle())
         {
             delete memory[i];
             memory[i] = nullptr; //??
-            return slot;
+            return i;
         }
+    throw std::runtime_error("no block found");
 }
 
 std::size_t GPU::getBlockSize() const
