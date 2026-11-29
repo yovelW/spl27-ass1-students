@@ -26,3 +26,4 @@ valgrind: $(TARGET)
 
 clean:
 	rm -f $(BIN_DIR)/*
+

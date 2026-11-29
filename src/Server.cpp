@@ -138,7 +138,6 @@ const Model &Server::findModelById(const std::string &id) const
     throw std::invalid_argument("Unknown model id: " + id);
 }
 
-// Helper: free all dynamically allocated memory owned by Server
 void Server::clear()
 {
     for (std::size_t i = 0; i < pendingRequests.size(); ++i)
@@ -170,13 +169,11 @@ void Server::clear()
     policy = nullptr;
 }
 
-// 1. Destructor
 Server::~Server()
 {
     clear();
 }
 
-// 2. Copy Constructor (deep-copies models, GPUs, policy, and rebinds cloned requests to the new models)
 Server::Server(const Server &other)
     : gpus(other.gpus),
       models(),
@@ -187,14 +184,12 @@ Server::Server(const Server &other)
       activeRequestGpus(other.activeRequestGpus),
       cycle(other.cycle)
 {
-    // Deep-copy models first so findModelById locates the newly allocated Model* pointers
     models.reserve(other.models.size());
     for (std::size_t i = 0; i < other.models.size(); ++i)
     {
         models.push_back(new Model(*other.models[i]));
     }
 
-    // Clone all requests and bind each to THIS server's copied Model instance
     pendingRequests.reserve(other.pendingRequests.size());
     for (std::size_t i = 0; i < other.pendingRequests.size(); ++i)
     {
@@ -217,7 +212,6 @@ Server::Server(const Server &other)
     }
 }
 
-// 3. Move Constructor (steals resources and leaves `other` empty and safe to destroy)
 Server::Server(Server &&other) noexcept
     : gpus(std::move(other.gpus)),
       models(std::move(other.models)),
@@ -238,7 +232,6 @@ Server::Server(Server &&other) noexcept
     other.cycle = 0;
 }
 
-// 4. Copy Assignment Operator (copy-and-swap idiom)
 Server &Server::operator=(const Server &other)
 {
     if (this != &other)
@@ -256,7 +249,6 @@ Server &Server::operator=(const Server &other)
     return *this;
 }
 
-// 5. Move Assignment Operator
 Server &Server::operator=(Server &&other) noexcept
 {
     if (this != &other)
@@ -286,16 +278,12 @@ Server &Server::operator=(Server &&other) noexcept
 
 bool Server::step()
 {
-    // 0. If nothing is pending, waiting, or currently running, simulation is complete
     if (pendingRequests.empty() && waitingRequests.empty() && activeRequests.empty())
     {
         return false;
     }
 
-    // =========================================================================
-    // PHASE 1: Arrivals (move requests arriving at `cycle` into waitingRequests,
-    //          or immediately reject if they exceed every GPU's total capacity)
-    // =========================================================================
+
     for (std::size_t i = 0; i < pendingRequests.size();)
     {
         Request *req = pendingRequests[i];
@@ -303,11 +291,10 @@ bool Server::step()
         {
             pendingRequests.erase(pendingRequests.begin() + i);
 
-            // Check if ANY GPU has enough total blocks to ever fit this request
             bool fitsAnyGpu = false;
             for (std::size_t g = 0; g < gpus.size(); ++g)
             {
-                if (req->getNeededMemory(gpus[g]) <= gpus[g].getBlockNum())
+                if (req->getNeededMemory(gpus[g]) <= gpus[g].getBlockNum() * gpus[g].getBlockSize())
                 {
                     fitsAnyGpu = true;
                     break;
@@ -316,8 +303,6 @@ bool Server::step()
 
             if (!fitsAnyGpu)
             {
-                std::cout << "rejected " << req->getId()
-                          << " cycle=" << cycle << std::endl;
                 delete req;
             }
             else
@@ -331,42 +316,30 @@ bool Server::step()
         }
     }
 
-    // =========================================================================
-    // PHASE 2: Scheduling & Admission from `waitingRequests`
-    //          Examine candidates in the order dictated by `policy`.
-    //          If a candidate cannot currently fit on any GPU, skip it and
-    //          continue examining remaining candidates in policy order.
-    // =========================================================================
+
     std::vector<const Request *> CostWait(waitingRequests.begin(), waitingRequests.end());
     std::vector<int> orderedCandidates = policy->choose(CostWait, gpus);
-
+    std::vector<Request *> initialWaiting = waitingRequests;
     for (std::size_t c = 0; c < orderedCandidates.size(); ++c)
     {
-        Request *req = waitingRequests[orderedCandidates[c]];
+        Request *req = initialWaiting[orderedCandidates[c]];
 
-        // Find the best GPU that currently has enough available (free + evictable) blocks:
-        // Tie-breakers:
-        //   1. Most cached prefix blocks for this request's model + prompt
-        //   2. Fewest total blocks needed (or most available free blocks)
-        //   3. Lowest GPU index
         int bestGpu = -1;
         std::size_t bestCachedBlocks = 0;
         std::size_t bestBlocksNeeded = static_cast<std::size_t>(-1);
 
         for (std::size_t g = 0; g < gpus.size(); ++g)
         {
-            std::size_t totalNeeded = req->getNeededMemory(gpus[g]);
+            std::size_t totalNeeded = gpus[g].getBlocksForMemory(req->getNeededMemory(gpus[g]));
             if (totalNeeded > gpus[g].getBlockNum())
             {
                 continue;
             }
 
-            // Determine how many prefix blocks already reside on GPU `g`
             Model m = req->getModel();
             PrefixMatch prefix = gpus[g].findLongestCachedPrefix(m.getId(), m.getEmbedSize(), m.tokenizer(req->getPrompt()));
             size_t prefixKeys = prefix.matchedTokens;
 
-            // Check if GPU `g` currently has enough free/evictable slots for this request
             if (gpus[g].availableSlots() < totalNeeded)
             {
                 continue;
@@ -382,42 +355,42 @@ bool Server::step()
             }
         }
 
-        // If a feasible GPU was found, admit the request onto `gpus[bestGpu]`
         if (bestGpu != -1)
         {
             std::size_t gIdx = static_cast<std::size_t>(bestGpu);
             Model m = req->getModel();
             PrefixMatch prefix = gpus[gIdx].findLongestCachedPrefix(m.getId(), m.getEmbedSize(), m.tokenizer(req->getPrompt()));
 
-            // Check if another GPU holds an even longer cached prefix we should copy over
             std::size_t bestSourceGpu = gIdx;
             std::size_t longestAnywhere = bestCachedBlocks;
+            /*PrefixMatch bestSourcePrefix = prefix;
             for (std::size_t otherG = 0; otherG < gpus.size(); ++otherG)
             {
                 if (otherG == gIdx)
                     continue;
-                std::size_t len = prefix.matchedTokens;
-                if (len > longestAnywhere)
+                PrefixMatch otherPrefix = gpus[otherG].findLongestCachedPrefix(m.getId(), m.getEmbedSize(), m.tokenizer(req->getPrompt()));
+                if (otherPrefix.matchedTokens > longestAnywhere)
                 {
-                    longestAnywhere = len;
+                    longestAnywhere = otherPrefix.matchedTokens;
                     bestSourceGpu = otherG;
+                    bestSourcePrefix = otherPrefix;
                 }
             }
 
-            // Copy missing prefix blocks from `bestSourceGpu` to `gIdx` if beneficial
             if (bestSourceGpu != gIdx && longestAnywhere > bestCachedBlocks)
-                gpus[gIdx].copyMemoryFromOtherGPU(gpus[bestSourceGpu], prefix.blockIds);
-
-            // Reserve memory on the chosen GPU and move request to activeRequests
+            {
+                gpus[gIdx].copyMemoryFromOtherGPU(gpus[bestSourceGpu], bestSourcePrefix.blockIds);
+            }
+            */
+           //sigma
             req->reserveMemory(gpus[gIdx]);
-
-            // Remove `req` from waitingRequests
-            for (std::size_t w = 0; w < waitingRequests.size(); ++w)
+            for (std::size_t w = waitingRequests.size(); w-- > 0;)
             {
                 if (waitingRequests[w] == req)
                 {
                     waitingRequests.erase(waitingRequests.begin() + w);
                     break;
+                    //cout << "balls" << std::endl;
                 }
             }
 
@@ -426,9 +399,7 @@ bool Server::step()
         }
     }
 
-    // =========================================================================
-    // PHASE 3: Execution (`act`) & Completion Check
-    // =========================================================================
+
     for (std::size_t i = 0; i < activeRequests.size();)
     {
         Request *req = activeRequests[i];
@@ -455,12 +426,8 @@ bool Server::step()
         }
     }
 
-    // =========================================================================
-    // PHASE 4: Advance Simulation Cycle
-    // =========================================================================
     ++cycle;
 
-    // Return true if any requests still remain to be processed
     return !(pendingRequests.empty() && waitingRequests.empty() && activeRequests.empty());
 }
 
@@ -468,5 +435,6 @@ void Server::serve()
 {
     while (step())
     {
+        // cout << "Cycle: " << cycle << endl;
     }
 }

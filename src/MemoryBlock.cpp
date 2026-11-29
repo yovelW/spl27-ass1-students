@@ -10,7 +10,6 @@ MemoryBlock::MemoryBlock(size_t size)
 MemoryBlock::~MemoryBlock()
 {
     delete[] data;
-    std::cout << "Memoryblock Destructor is called" << std::endl;
 }
 
 MemoryBlock::MemoryBlock(const MemoryBlock &other) : size(other.size), refCount(other.refCount), data(new int[other.size])

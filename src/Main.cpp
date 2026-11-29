@@ -5,7 +5,6 @@ using namespace std;
 
 int main(int argc, char **argv)
 {
-    cout << "piss 1";
 
     if (argc < 2)
     {

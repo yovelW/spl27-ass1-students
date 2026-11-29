@@ -62,7 +62,13 @@ GenerativeRequest::GenerativeRequest(int id, const Model &model, int admissionCy
       maxOutputTokens(maxOutputTokens),
       generatedCount(0),
       sequence(model.tokenizer(scriptedOutput)),
-      output() {}
+      output(model.tokenizer(scriptedOutput))
+{
+    if (output.size() > maxOutputTokens)
+    {
+        output.resize(maxOutputTokens);
+    }
+}
 
 GenerativeRequest::GenerativeRequest(const GenerativeRequest &other, const Model &newModel)
     : Request(other, newModel),
@@ -128,9 +134,11 @@ std::vector<std::string> GenerativeRequest::getCacheableTokens() const
 
 std::string GenerativeRequest::getOutput() const
 {
-    std::string out = "";
-    for (size_t i = 0; i < output.size(); i++)
+    std::string out;
+    for (std::size_t i = 0; i < generatedCount && i < output.size(); ++i)
     {
+        if (i > 0)
+            out += " ";
         out += output[i];
     }
     return out;
@@ -164,6 +172,7 @@ void GenerativeRequest::reserveMemory(GPU &gpu)
         gpu.reserve(blocksToReserve, *this);
 }
 
+//TODO fix
 std::size_t GenerativeRequest::getNeedToUnreserve() const
 {
     return reservedBlocks;
@@ -229,7 +238,7 @@ std::vector<std::string> EmbeddingRequest::getCacheableTokens() const
 
 std::string EmbeddingRequest::getOutput() const
 {
-    return "" + output;
+    return std::to_string(output);
 }
 
 Request *EmbeddingRequest::clone(const Model &model) const

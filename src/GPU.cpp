@@ -83,7 +83,7 @@ std::size_t GPU::availableSlots() const
     int activeBlocks = 0;
     for (size_t i = 0; i < blocksNum; i++)
     {
-        if (!memory[i]->isIdle())
+        if (memory[i] != nullptr && !memory[i]->isIdle())
             activeBlocks++;
     }
 
@@ -92,7 +92,7 @@ std::size_t GPU::availableSlots() const
 
 std::size_t GPU::getBlocksForMemory(std::size_t memory) const
 {
-    return ceil(memory / blockSize);
+    return (memory-1)/blockSize + 1;
 }
 
 void GPU::reserve(std::size_t n, const Request &request)
