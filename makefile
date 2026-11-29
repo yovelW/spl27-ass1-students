@@ -27,3 +27,5 @@ valgrind: $(TARGET)
 clean:
 	rm -f $(BIN_DIR)/*
 
+quickrun:
+	valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes ./bin/server config.json

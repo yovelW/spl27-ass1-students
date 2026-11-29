@@ -25,7 +25,7 @@ LongestPrefixPolicy* LongestPrefixPolicy::clone() const {
 
 std::vector<int> ArrivalOrderPolicy::choose(const std::vector<const Request*>& eligible, const std::vector<GPU>& gpus) const {
     std::vector<int> result(eligible.size());
-    for (int i = 0; i < result.size(); ++i) {
+    for (int i = 0; i < (int)result.size(); ++i) {
         result[i] = i;
     }
     
@@ -41,7 +41,7 @@ std::vector<int> ShortestJobPolicy::choose(const std::vector<const Request*>& el
     std::vector<int> result(eligible.size());
     std::size_t blockSize = gpus[0].getBlockSize();
     
-    for (int i = 0; i < result.size(); ++i) {
+    for (int i = 0; i < (int)result.size(); ++i) {
         result[i] = i;
     }
     
@@ -73,7 +73,7 @@ std::vector<int> LongestPrefixPolicy::choose(const std::vector<const Request*>& 
         std::size_t longestPrefix;
     };
     std::vector<temp> table(eligible.size());
-    for (size_t i = 0; i < eligible.size(); ++i) {
+    for (int i = 0; i < (int)eligible.size(); ++i) {
         table[i].index = i;
         table[i].longestPrefix = getLongestCachedPrefixOfAnyGPU(eligible[i], gpus);
     }
@@ -81,7 +81,7 @@ std::vector<int> LongestPrefixPolicy::choose(const std::vector<const Request*>& 
     { return a.longestPrefix > b.longestPrefix || 
         (a.longestPrefix == b.longestPrefix && eligible[a.index]->getId() < eligible[b.index]->getId()); });
 
-    for (size_t i = 0; i < table.size(); ++i) {
+    for (int i = 0; i < (int)table.size(); ++i) {
         result[i] = table[i].index;
     }
     return result;

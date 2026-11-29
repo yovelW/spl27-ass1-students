@@ -17,6 +17,13 @@ protected:
     std::vector<std::size_t> memoryBlocks;
     std::size_t reservedBlocks;
     std::string prompt;
+    /*id(id),
+      model(model),
+      admissionCycle(admissionCycle),
+      tokens(model.tokenizer(prompt)),
+      prompt(prompt),
+      memoryBlocks(),
+      reservedBlocks(0) {}*/
 
     Request(const Request &other, const Model &newModel);
 

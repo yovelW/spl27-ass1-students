@@ -42,6 +42,9 @@ public:
     std::size_t getNextBlock();
     std::size_t getBlockSize() const;
     std::size_t getBlockNum() const;
+    std::size_t getCacheHits() const;
+    std::size_t getEvictions() const;
+    void addCacheHits(std::size_t hits);
 
 private:
     std::size_t blocksNum;
@@ -51,6 +54,8 @@ private:
     std::vector<std::vector<std::string>> prefixes;
     std::unordered_map<int, std::size_t> requests;
     std::size_t resNum;
+    std::size_t cacheHits;
+    std::size_t evictions;
 
     void clearSlots();
 };

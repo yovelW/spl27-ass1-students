@@ -283,7 +283,6 @@ bool Server::step()
         return false;
     }
 
-
     for (std::size_t i = 0; i < pendingRequests.size();)
     {
         Request *req = pendingRequests[i];
@@ -303,6 +302,7 @@ bool Server::step()
 
             if (!fitsAnyGpu)
             {
+                std::cout << "rejected " << req->getId() << " cycle=" << cycle << std::endl;
                 delete req;
             }
             else
@@ -315,7 +315,6 @@ bool Server::step()
             ++i;
         }
     }
-
 
     std::vector<const Request *> CostWait(waitingRequests.begin(), waitingRequests.end());
     std::vector<int> orderedCandidates = policy->choose(CostWait, gpus);
@@ -361,9 +360,9 @@ bool Server::step()
             Model m = req->getModel();
             PrefixMatch prefix = gpus[gIdx].findLongestCachedPrefix(m.getId(), m.getEmbedSize(), m.tokenizer(req->getPrompt()));
 
-            std::size_t bestSourceGpu = gIdx;
+            /*std::size_t bestSourceGpu = gIdx;
             std::size_t longestAnywhere = bestCachedBlocks;
-            /*PrefixMatch bestSourcePrefix = prefix;
+            PrefixMatch bestSourcePrefix = prefix;
             for (std::size_t otherG = 0; otherG < gpus.size(); ++otherG)
             {
                 if (otherG == gIdx)
@@ -382,7 +381,7 @@ bool Server::step()
                 gpus[gIdx].copyMemoryFromOtherGPU(gpus[bestSourceGpu], bestSourcePrefix.blockIds);
             }
             */
-           //sigma
+            // sigma
             req->reserveMemory(gpus[gIdx]);
             for (std::size_t w = waitingRequests.size(); w-- > 0;)
             {
@@ -390,7 +389,7 @@ bool Server::step()
                 {
                     waitingRequests.erase(waitingRequests.begin() + w);
                     break;
-                    //cout << "balls" << std::endl;
+                    // cout << "balls" << std::endl;
                 }
             }
 
@@ -398,7 +397,6 @@ bool Server::step()
             activeRequestGpus.push_back(gIdx);
         }
     }
-
 
     for (std::size_t i = 0; i < activeRequests.size();)
     {
@@ -437,4 +435,13 @@ void Server::serve()
     {
         // cout << "Cycle: " << cycle << endl;
     }
+    std::size_t totalCacheHits = 0;
+    std::size_t totalEvictions = 0;
+    for (std::size_t g = 0; g < gpus.size(); ++g)
+    {
+        totalCacheHits += gpus[g].getCacheHits();
+        totalEvictions += gpus[g].getEvictions();
+    }
+    std::cout << "cache_hits=" << totalCacheHits << " evictions=" << totalEvictions << std::endl;
+    cout << "summary: cycles=" << cycle << " cache_hits=" << totalCacheHits << " Evictions= " << totalEvictions << std::endl;
 }

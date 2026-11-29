@@ -12,14 +12,16 @@ GPU::GPU(std::size_t blocksNum, std::size_t blockSize)
       models(blocksNum, ""),
       prefixes(blocksNum),
       requests(),
-      resNum(0) {}
+      resNum(0),
+      cacheHits(0),
+      evictions(0) {}
 
 GPU::~GPU()
 {
     clearSlots();
 }
 
-GPU::GPU(const GPU &other) : blocksNum(other.blocksNum), blockSize(other.blockSize), memory(other.blocksNum, nullptr), models(other.models), prefixes(other.prefixes), requests(other.requests), resNum(other.resNum)
+GPU::GPU(const GPU &other) : blocksNum(other.blocksNum), blockSize(other.blockSize), memory(other.blocksNum, nullptr), models(other.models), prefixes(other.prefixes), requests(other.requests), resNum(other.resNum), cacheHits(other.cacheHits), evictions(other.evictions)
 {
     for (std::size_t i = 0; i < other.memory.size(); ++i)
     {
@@ -34,11 +36,13 @@ GPU::GPU(const GPU &other) : blocksNum(other.blocksNum), blockSize(other.blockSi
     }
 }
 
-GPU::GPU(GPU &&other) noexcept : blocksNum(other.blocksNum), blockSize(other.blockSize), memory(other.blocksNum, nullptr), models(other.models), prefixes(other.prefixes), requests(other.requests), resNum(other.resNum)
+GPU::GPU(GPU &&other) noexcept : blocksNum(other.blocksNum), blockSize(other.blockSize), memory(other.blocksNum, nullptr), models(other.models), prefixes(other.prefixes), requests(other.requests), resNum(other.resNum), cacheHits(other.cacheHits), evictions(other.evictions)
 {
     other.blocksNum = 0;
     other.blockSize = 0;
     other.resNum = 0;
+    other.cacheHits = 0;
+    other.evictions = 0;
 }
 
 GPU &GPU::operator=(const GPU &other)
@@ -53,6 +57,8 @@ GPU &GPU::operator=(const GPU &other)
         std::swap(prefixes, temp.prefixes);
         std::swap(requests, temp.requests);
         std::swap(resNum, temp.resNum);
+        std::swap(cacheHits, temp.cacheHits);
+        std::swap(evictions, temp.evictions);
     }
     return *this;
 }
@@ -70,10 +76,14 @@ GPU &GPU::operator=(GPU &&other) noexcept
         prefixes = std::move(other.prefixes);
         requests = std::move(other.requests);
         resNum = other.resNum;
+        cacheHits = other.cacheHits;
+        evictions = other.evictions;
 
         other.blocksNum = 0;
         other.blockSize = 0;
         other.resNum = 0;
+        other.cacheHits = 0;
+        other.evictions = 0;
     }
     return *this;
 }
@@ -215,18 +225,28 @@ PrefixMatch GPU::findLongestCachedPrefix(const std::string &modelId, std::size_t
 
 std::size_t GPU::getNextBlock()
 {
-    for (size_t i = 0; i < blocksNum; i++)
+    for (std::size_t i = 0; i < blocksNum; ++i)
+    {
         if (memory[i] == nullptr)
+        {
             return i;
+        }
+    }
 
-    for (size_t i = 0; i < blocksNum; i++)
+    for (std::size_t i = 0; i < blocksNum; ++i)
+    {
         if (memory[i]->isIdle())
         {
             delete memory[i];
-            memory[i] = nullptr; //??
+            memory[i] = nullptr;
+            models[i].clear();
+            prefixes[i].clear();
+            ++evictions;
             return i;
         }
-    throw std::runtime_error("no block found");
+    }
+
+    throw std::runtime_error("No available blocks on GPU");
 }
 
 std::size_t GPU::getBlockSize() const
@@ -246,4 +266,19 @@ void GPU::clearSlots()
         delete memory[i];
         memory[i] = nullptr;
     }
+}
+
+std::size_t GPU::getCacheHits() const
+{
+    return cacheHits;
+}
+
+std::size_t GPU::getEvictions() const
+{
+    return evictions;
+}
+
+void GPU::addCacheHits(std::size_t hits)
+{
+    cacheHits += hits;
 }

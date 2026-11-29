@@ -8,9 +8,9 @@ Request::Request(int id, const Model &model, int admissionCycle, std::string pro
       model(model),
       admissionCycle(admissionCycle),
       tokens(model.tokenizer(prompt)),
-      prompt(prompt),
       memoryBlocks(),
-      reservedBlocks(0) {}
+      reservedBlocks(0),
+      prompt(prompt) {}
 
 Request::Request(const Request &other, const Model &newModel)
     : id(other.id),
@@ -163,6 +163,8 @@ void GenerativeRequest::reserveMemory(GPU &gpu)
         gpu.acquire(slot);
         memoryBlocks.push_back(slot);
     }
+
+    gpu.addCacheHits(match.blockIds.size());
 
     sequence.assign(tokens.begin(), tokens.begin() + match.matchedTokens);
 
