@@ -25,15 +25,13 @@ LongestPrefixPolicy* LongestPrefixPolicy::clone() const {
 
 std::vector<int> ArrivalOrderPolicy::choose(const std::vector<const Request*>& eligible, const std::vector<GPU>& gpus) const {
     std::vector<int> result(eligible.size());
-    std::vector<const Request*> sorted = eligible;
-    
-    std::sort(sorted.begin(), sorted.end(), [](const Request* a, const Request* b) 
-    { return a->getAdmissionCycle() < b->getAdmissionCycle() || 
-        (a->getAdmissionCycle() == b->getAdmissionCycle() && a->getId() < b->getId()); });
-    
-    for (size_t i = 0; i < sorted.size(); ++i) {
-        result[i] = sorted[i]->getId();
+    for (int i = 0; i < result.size(); ++i) {
+        result[i] = i;
     }
+    
+    std::sort(result.begin(), result.end(), [&eligible](int a, int b) 
+    { return eligible[a]->getAdmissionCycle() < eligible[b]->getAdmissionCycle() || 
+        (eligible[a]->getAdmissionCycle() == eligible[b]->getAdmissionCycle() && eligible[a]->getId() < eligible[b]->getId()); });
     
     return result;
 }
@@ -41,16 +39,16 @@ std::vector<int> ArrivalOrderPolicy::choose(const std::vector<const Request*>& e
 #define neededBlocks(request, blockSize) ((request->getMaxNeededMemory() - 1)/blockSize + 1)
 std::vector<int> ShortestJobPolicy::choose(const std::vector<const Request*>& eligible, const std::vector<GPU>& gpus) const {
     std::vector<int> result(eligible.size());
-    std::vector<const Request*> sorted = eligible;
     std::size_t blockSize = gpus[0].getBlockSize();
     
-    std::sort(sorted.begin(), sorted.end(), [blockSize](const Request* a, const Request* b) 
-    { return neededBlocks(a, blockSize) < neededBlocks(b, blockSize) || 
-        (neededBlocks(a, blockSize) == neededBlocks(b, blockSize) && a->getId() < b->getId()); });
-    
-    for (size_t i = 0; i < sorted.size(); ++i) {
-        result[i] = sorted[i]->getId();
+    for (int i = 0; i < result.size(); ++i) {
+        result[i] = i;
     }
+    
+    std::sort(result.begin(), result.end(), [&eligible, blockSize](int a, int b) 
+    { return neededBlocks(eligible[a], blockSize) < neededBlocks(eligible[b], blockSize) || 
+        (neededBlocks(eligible[a], blockSize) == neededBlocks(eligible[b], blockSize) && eligible[a]->getId() < eligible[b]->getId()); });
+
     return result;
 }
 #undef neededBlocks
@@ -71,20 +69,20 @@ std::vector<int> LongestPrefixPolicy::choose(const std::vector<const Request*>& 
     std::vector<int> result(eligible.size());
     
     struct temp{
-        const Request* request;
+        int index;
         std::size_t longestPrefix;
     };
-    std::vector<temp> t(eligible.size());
+    std::vector<temp> table(eligible.size());
     for (size_t i = 0; i < eligible.size(); ++i) {
-        t[i].request = eligible[i];
-        t[i].longestPrefix = getLongestCachedPrefixOfAnyGPU(eligible[i], gpus);
+        table[i].index = i;
+        table[i].longestPrefix = getLongestCachedPrefixOfAnyGPU(eligible[i], gpus);
     }
-    std::sort(t.begin(), t.end(), [](const temp& a, const temp& b) 
+    std::sort(table.begin(), table.end(), [&eligible](const temp& a, const temp& b) 
     { return a.longestPrefix > b.longestPrefix || 
-        (a.longestPrefix == b.longestPrefix && a.request->getId() < b.request->getId()); });
+        (a.longestPrefix == b.longestPrefix && eligible[a.index]->getId() < eligible[b.index]->getId()); });
 
-    for (size_t i = 0; i < eligible.size(); ++i) {
-        result[i] = t[i].request->getId();
+    for (size_t i = 0; i < table.size(); ++i) {
+        result[i] = table[i].index;
     }
     return result;
 }
